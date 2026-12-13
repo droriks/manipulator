@@ -11,12 +11,16 @@ class HomingNode(Node):
         super().__init__('homing_node')
 
         # --- Parameters ---
-        self.declare_parameter('homing_speed', 0.4)
+        self.declare_parameter('homing_speed', 0.4)  # deg per 50ms tick, toward switches
+        self.declare_parameter('return_speed', 2.0)  # deg per 50ms tick, back to zero (~40 deg/s)
         self.declare_parameter('switch_pin_1', 17)
         self.declare_parameter('switch_pin_2', 27)
         self.declare_parameter('switch_pin_3', 22)
 
         self.homing_speed = self.get_parameter('homing_speed').value
+        self.return_speed = self.get_parameter('return_speed').value
+        if self.return_speed <= 0.0:
+            raise ValueError('return_speed must be greater than 0')
         pin1 = self.get_parameter('switch_pin_1').value
         pin2 = self.get_parameter('switch_pin_2').value
         pin3 = self.get_parameter('switch_pin_3').value
@@ -58,8 +62,8 @@ class HomingNode(Node):
         self.angle3_offset = 0.0
 
         # --- Phase flags ---
-        self.returning = False       # True once all switches hit, returning to 0
-        self.homing_complete = False # True once back at 0, ready for IK
+        self.returning = False       # True once all switches hit, returning to zero position
+        self.homing_complete = False # True once back at zero, ready for IK
 
         # --- Publisher: tells servo node homing is done + sends offsets ---
         self.status_pub = self.create_publisher(HomingStatus, 'homing_status', 10)
@@ -126,32 +130,23 @@ class HomingNode(Node):
                 self.angle3_offset = self.angle3 - 38.5
                 self.get_logger().info(f'Leg 3 homed at {self.angle3:.1f}° (offset={self.angle3_offset:.1f})')
 
-            # Once all three are homed, start returning to 0
+            # Once all three are homed, start returning to the zero position
             if self.homed1 and self.homed2 and self.homed3:
                 self.returning = True
-                self.get_logger().info('All legs homed — returning to 0°')
+                self.get_logger().info('All legs homed — returning to zero position')
 
         else:
-            # === PHASE 2: Return all legs to 0 degrees ===
-            # Increment each angle back toward 0
-            if self.angle1 > (self.angle1_offset - 0.0):
-                self.angle1 -= self.homing_speed
-            if self.angle2 > (self.angle2_offset - 0.0):
-                self.angle2 -= self.homing_speed
-            if self.angle3 > (self.angle3_offset - 0.0):
-                self.angle3 -= self.homing_speed
+            # === PHASE 2: Ramp all legs back to their zero position (the offsets) ===
+            # max() stops each leg exactly at its offset instead of overshooting
+            self.angle1 = max(self.angle1 - self.return_speed, self.angle1_offset)
+            self.angle2 = max(self.angle2 - self.return_speed, self.angle2_offset)
+            self.angle3 = max(self.angle3 - self.return_speed, self.angle3_offset)
 
             # Command servos to updated angles
             self._command_servos()
 
-            # Once all legs are back at 0, homing is complete
-            if self.angle1 >= self.angle1_offset and self.angle2 >= self.angle2_offset and self.angle3 >= self.angle3_offset:
-                # Snap exactly to 0
-                self.angle1 = self.angle1_offset
-                self.angle2 = self.angle2_offset
-                self.angle3 = self.angle3_offset
-                self._command_servos()
-
+            # Once every leg has reached its offset, homing is complete
+            if self.angle1 <= self.angle1_offset and self.angle2 <= self.angle2_offset and self.angle3 <= self.angle3_offset:
                 self.homing_complete = True
 
                 # Publish homing complete status with offsets for the servo node

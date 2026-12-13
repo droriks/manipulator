@@ -1,0 +1,140 @@
+# UUV tail manipulator: agent guide
+
+Read this instead of the whole tree. Paths are relative to this directory (`Code/Python`).
+Written 2026-12-13 against commit 252dba4, by reading the code (nothing was run on hardware).
+If code and this file disagree, trust the code and update this file.
+
+## What it is
+
+Tail of an unmanned underwater vehicle: a 3-RRS parallel manipulator (3 leg servos) plus a
+roll servo. The platform is commanded by height, psi, theta; roll is an independent servo.
+
+- `ros2_ws/`: ROS 2 (Jazzy, Python nodes) code that actually operates the robot.
+- `tests/`: standalone, non-ROS scripts the user runs by hand to troubleshoot hardware. Not
+  automated tests. The `test/` folder in each ROS package is only ament lint boilerplate.
+- Siblings `../Matlab`, `../Arduino`: IK solvers and servo sketches (not reviewed for this guide).
+
+The nodes use Raspberry Pi-style GPIO/I2C libraries (`board`, `busio`, `gpiozero`). The robot's
+checkout appears to be `/home/hydro/dev/manipulator/manipulator/...` (hardcoded in a launch
+file), which differs from the dev machine's path. `servo_node` and `homing_node` need the hardware.
+
+## Hardware map
+
+| Item | Connection |
+|---|---|
+| Servo driver | PCA9685 over I2C, 50 Hz |
+| Leg 1 / 2 / 3 servos | PCA channels 1 / 4 / 7 |
+| Roll servo | PCA channel 2 (`roll_test.py` docstring says 8; the code uses 2) |
+| Leg 1 / 2 / 3 limit switches | GPIO 17 / 27 / 22, `Button(pull_up=True)` |
+| Hall effect sensor | GPIO 23, only in `tests/hall_effect_test.py`, not used in ROS |
+
+PWM: `pulse_us = 500 + angle/180 * 2000`, `duty = int(pulse_us/20000*65535)`. This is duplicated
+in both hardware nodes and the test scripts. Only `roll_test.py` clamps to 0-180.
+
+## Data flow
+
+```
+sine_wave_node or joystick_node --target_pose (Pose)--> ik_node --joint_angles (JointAngles)--> servo_node --> PCA9685
+playback_node (CSV) ----------------------------------------------joint_angles--^
+homing_node --homing_status (HomingStatus, published once)--> servo_node, ik_node, sine_wave_node, joystick_node
+homing_node also drives the PCA9685 directly while homing
+```
+
+Messages (`manipulator_interfaces`, all float64 except `homed`):
+- `Pose`: height (mm), psi, theta, roll (deg)
+- `JointAngles`: alpha1, alpha2, alpha3, roll (deg)
+- `HomingStatus`: bool homed, offset1, offset2, offset3 (deg)
+- `action/Homing.action`: built but unused
+
+## Nodes (`ros2_ws/src/<package>/<package>/`)
+
+- **`manipulator_homing/homing_node.py`**: 50 ms timer. Increases each leg's servo angle from 0 by
+  `homing_speed` (0.4 deg/tick) until its switch fires, sets `offset = hit_angle - 38.5`, ramps
+  back to the offsets (the zero position, alpha=0) at `return_speed` (2.0 deg/tick, about 40 deg/s,
+  so about 1 s), then publishes `homing_status`. Params: both speeds, `switch_pin_1..3`.
+- **`manipulator_servos/servo_node.py`**: ignores commands until homed. Legs get
+  `servo = offset_i - alpha_i`; roll is passed straight through as a servo angle.
+- **`manipulator_ik/ik_node.py`**: builds the sympy transforms once at startup, lambdifies them,
+  then runs three `fsolve`s per pose (guess alpha=0.3, beta=1.8 rad). Roll passes through.
+- **`manipulator_trajectory/sine_wave_node.py`**: after homing, each of height/psi/theta/roll is
+  `center + amplitude*sin(2*pi*t/period + offset)`. Params `<axis>_center`, `_amplitude`,
+  `_offset` (phase in radians, despite the "time offset" comment), `period`, `publish_rate`.
+- **`manipulator_trajectory/joystick_node.py`**: 400x400 pygame window. Mouse x = psi, y = theta
+  (+-20 deg); up/down arrows change height (90-125 mm, 10 mm/s). Needs a display.
+- **`manipulator_trajectory/playback_node.py`**: loops a CSV of alphas at a fixed 10 ms/row
+  (param `csv_path`), bypassing IK.
+
+`publish_rate` is the timer **period in seconds** (0.009 is about 111 Hz), not a frequency.
+
+Non-node scripts in `manipulator_ik/manipulator_ik/`:
+- `generate_trajectory_table.py`: offline CSV maker using slow `nsolve`. Not an entry point; run it
+  from `src/manipulator_ik` since `--output` defaults to `data/sine_table.csv`. Same wave options
+  as the sine node (no roll) plus `--dt` (0.01). Prompts before overwriting.
+- `test_lambdify_speed.py`: benchmark of the fsolve approach; runs without ROS or hardware, so it
+  is a handy IK sanity check. On the dev machine solves took about 5-13 ms per pose.
+
+CSV columns: `phase,height,psi,theta,alpha1,alpha2,alpha3`; 200 rows = 2 s each.
+- `data/sine_table.csv`: height 90-125, no tilt.
+- `data/offset_table.csv`: height 107.5, psi and theta +-15 deg, 90 deg out of phase.
+
+## Kinematics
+
+Geometry (mm): Rp=56.17, Rb=14.78, Zb=40.50, L1=36, L2=42.4, del_h=26.81.
+**Duplicated** along with all the matrices in `ik_node.py`, `generate_trajectory_table.py` and
+`test_lambdify_speed.py`; change all three, then regenerate the CSVs.
+
+Z is up. Platform rotation is `R = Ry(psi) * Rx(theta)`. Legs sit at 0, +120, -120 deg about z.
+Per leg, solve for (alpha, beta) such that the chain's x = 0 and z = height; only alpha is used.
+Larger alpha raises the platform and lowers the servo angle.
+
+Reference alphas (height, psi, theta -> alpha1, alpha2, alpha3), computed with the current code:
+- 107.5, 0, 0 -> -2.96 each (nominal pose)
+- 90, 0, 0 -> -30.74 each; 125, 0, 0 -> 26.96 each
+- 110, 5, 0 -> -6.79, 4.89, 4.89
+- 107.5, 0, 18 -> -2.96, 22.19, -26.78
+
+`tests/manipulator_ik.py` is an **older** version: different dimensions and y-up frame. Don't copy from it.
+
+## Build and run
+
+```
+cd ros2_ws && source /opt/ros/jazzy/setup.bash
+colcon build && source install/setup.bash
+ros2 launch manipulator_bringup full_system_live.launch.py psi_amplitude:=10.0 period:=2.0
+ros2 launch manipulator_bringup full_system.launch.py csv_path:=/abs/path/to/table.csv
+```
+
+- `full_system_live.launch.py`: homing + servo + IK + sine wave. Write values as floats (`10.0`,
+  not `10`); integer-looking overrides can fail against the double-typed parameters.
+- `full_system.launch.py`: homing + servo + CSV playback. Its `csv_path` default is the hardcoded
+  `/home/hydro/...` path, so override it elsewhere.
+- `system_launch_gui.py`: homing + servo + IK, no trajectory source; start
+  `ros2 run manipulator_trajectory joystick_node` separately. Not installed by `setup.py` (the
+  glob is `*.launch.py`), so launch it by file path.
+
+Python deps: rclpy, numpy, sympy, scipy, pygame, gpiozero, adafruit_pca9685, board/busio (Blinka).
+The package.xml files don't list most of these. `build/`, `install/`, `log/` are generated.
+
+## Standalone scripts (`tests/`, run with `python3`)
+
+- `servos_test.py`: home one leg (channel 4, GPIO 27), then back off 30 deg
+- `all_servos_test.py`: home all legs, then move back to alpha=55 using an old 35 deg constant
+- `roll_test.py`: type angles for the roll servo; goes limp on exit
+- `switch_test.py`: print switch state on GPIO 17
+- `hall_effect_test.py`: print magnet detected/removed
+- `manipulator_ik.py`: old IK (see above); runs on import
+
+## Known issues (found by reading; not fixed, not reproduced on hardware)
+
+1. **A switch already pressed at startup gives a bad home.** That leg is marked homed with offset
+   0 and is still commanded to servo angle 0, so later commands are `0 - alpha`.
+2. **Roll goes to 0 deg with joystick or playback.** Neither sets `roll`, so it defaults to 0.0
+   rather than the 90.0 center the sine node uses.
+3. **No limits.** `servo_node` doesn't clamp angles, and `ik_node` doesn't check fsolve convergence
+   or reachability.
+4. **`homing_status` is sent once with default (volatile) QoS.** A node started after homing never
+   sees it, so start `joystick_node` before homing finishes.
+5. `playback_node` publishes from startup without waiting for homing, so `servo_node` logs
+   warnings meanwhile and playback begins mid-cycle.
+6. `manipulator_ik/package.xml` has a stray slash: `<depend>manipulator_interfaces/</depend>`.
+7. Stale comments in `homing_node.py` mention -30 deg and decrementing; follow the code.
