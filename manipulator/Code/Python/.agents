@@ -26,7 +26,8 @@ file), which differs from the dev machine's path. `servo_node` and `homing_node`
 | Leg 1 / 2 / 3 servos | PCA channels 1 / 4 / 7 |
 | Roll servo | PCA channel 2 (`roll_test.py` docstring says 8; the code uses 2) |
 | Leg 1 / 2 / 3 limit switches | GPIO 17 / 27 / 22, `Button(pull_up=True)` |
-| Hall effect sensor | GPIO 23, only in `tests/hall_effect_test.py`, not used in ROS |
+| Hall effect sensor | GPIO 23, only in `tests/hall_effect_test.py`. No longer used on the robot; GPIO 23 is now the moisture sensor's power pin |
+| Moisture sensor (LM393 board) | VCC = physical pin 16 (BCM 23, driven high by the script), DO = physical pin 18 (BCM 24), GND any ground. Used by `tests/moisture_test.py` and `leak_node` |
 
 PWM: `pulse_us = 500 + angle/180 * 2000`, `duty = int(pulse_us/20000*65535)`. This is duplicated
 in both hardware nodes and the test scripts. Only `roll_test.py` clamps to 0-180.
@@ -38,6 +39,7 @@ sine_wave_node or joystick_node --target_pose (Pose)--> ik_node --joint_angles (
 playback_node (CSV) ----------------------------------------------joint_angles--^
 homing_node --homing_status (HomingStatus, published once)--> servo_node, ik_node, sine_wave_node, joystick_node
 homing_node also drives the PCA9685 directly while homing
+leak_node --leak (std_msgs/Bool, latched, ~2 Hz)--> servo_node (cuts PWM on a leak)
 ```
 
 Messages (`manipulator_interfaces`, all float64 except `homed`):
@@ -46,13 +48,28 @@ Messages (`manipulator_interfaces`, all float64 except `homed`):
 - `HomingStatus`: bool homed, offset1, offset2, offset3 (deg)
 - `action/Homing.action`: built but unused
 
+## How the robot is run underwater
+
+WiFi is lost once the vehicle submerges, so the user starts the launch file inside `tmux` on the
+Pi over SSH, detaches, and the system keeps running on the Pi alone. Nothing is monitoring it
+once it is under, so any safety behaviour (e.g. leak handling) must run on the Pi by itself.
+
 ## Nodes (`ros2_ws/src/<package>/<package>/`)
 
 - **`manipulator_homing/homing_node.py`**: 50 ms timer. Increases each leg's servo angle from 0 by
   `homing_speed` (0.4 deg/tick) until its switch fires, sets `offset = hit_angle - 38.5`, ramps
   back to the offsets (the zero position, alpha=0) at `return_speed` (2.0 deg/tick, about 40 deg/s,
   so about 1 s), then publishes `homing_status`. Params: both speeds, `switch_pin_1..3`.
-- **`manipulator_servos/servo_node.py`**: ignores commands until homed. Legs get
+- **`manipulator_leak/leak_node.py`**: powers the moisture sensor for `pulse_ms` (50) once per
+  `check_period` (1 s), reads DO, and publishes `leak` (Bool) every `publish_period` (0.5 s). A wet
+  reading latches `leak` True until the node restarts and logs an error. Params: `power_pin`
+  (BOARD16), `do_pin` (BOARD18), `wet_is_low`, the timings above. Only `servo_node` subscribes.
+  UNVERIFIED on hardware: `moisture_test.py` used a 0.5 s settle after power-up; 50 ms may be
+  too short for the comparator. If it misreads, raise `pulse_ms`.
+- **`manipulator_servos/servo_node.py`**: on `leak` True it sets duty 0 on all four channels (servos
+  go limp) and ignores commands until restarted. It also trips if `leak` goes silent for 3 s (10 s
+  grace at startup), so `leak_node` must be in every launch file. `homing_node` does not listen to
+  `leak`, so a leak mid-homing is not stopped. Ignores commands until homed. Legs get
   `servo = offset_i - alpha_i`; roll is passed straight through as a servo angle.
 - **`manipulator_ik/ik_node.py`**: builds the sympy transforms once at startup, lambdifies them,
   then runs three `fsolve`s per pose (guess alpha=0.3, beta=1.8 rad). Roll passes through.
@@ -104,11 +121,11 @@ ros2 launch manipulator_bringup full_system_live.launch.py psi_amplitude:=10.0 p
 ros2 launch manipulator_bringup full_system.launch.py csv_path:=/abs/path/to/table.csv
 ```
 
-- `full_system_live.launch.py`: homing + servo + IK + sine wave. Write values as floats (`10.0`,
+- `full_system_live.launch.py`: homing + servo + leak + IK + sine wave. Write values as floats (`10.0`,
   not `10`); integer-looking overrides can fail against the double-typed parameters.
-- `full_system.launch.py`: homing + servo + CSV playback. Its `csv_path` default is the hardcoded
+- `full_system.launch.py`: homing + servo + leak + CSV playback. Its `csv_path` default is the hardcoded
   `/home/hydro/...` path, so override it elsewhere.
-- `system_launch_gui.py`: homing + servo + IK, no trajectory source; start
+- `system_launch_gui.py`: homing + servo + leak + IK, no trajectory source; start
   `ros2 run manipulator_trajectory joystick_node` separately. Not installed by `setup.py` (the
   glob is `*.launch.py`), so launch it by file path.
 
@@ -122,6 +139,10 @@ The package.xml files don't list most of these. `build/`, `install/`, `log/` are
 - `roll_test.py`: type angles for the roll servo; goes limp on exit
 - `switch_test.py`: print switch state on GPIO 17
 - `hall_effect_test.py`: print magnet detected/removed
+- `moisture_test.py`: print WET/dry on each change of the moisture sensor's DO pin. Powers the
+  sensor from a GPIO (off again on exit, to slow probe corrosion). The board pulls DO LOW when
+  wet, set by `WET_IS_LOW`; the threshold is the board's potentiometer. Confirmed working on
+  hardware 2026-12-17.
 - `manipulator_ik.py`: old IK (see above); runs on import
 
 ## Known issues (found by reading; not fixed, not reproduced on hardware)
@@ -130,7 +151,7 @@ The package.xml files don't list most of these. `build/`, `install/`, `log/` are
    0 and is still commanded to servo angle 0, so later commands are `0 - alpha`.
 2. **Roll goes to 0 deg with joystick or playback.** Neither sets `roll`, so it defaults to 0.0
    rather than the 90.0 center the sine node uses.
-3. **No limits.** `servo_node` doesn't clamp angles, and `ik_node` doesn't check fsolve convergence
+3. **No limits** (apart from the leak cutoff). `servo_node` doesn't clamp angles, and `ik_node` doesn't check fsolve convergence
    or reachability.
 4. **`homing_status` is sent once with default (volatile) QoS.** A node started after homing never
    sees it, so start `joystick_node` before homing finishes.

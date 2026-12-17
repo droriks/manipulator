@@ -9,6 +9,11 @@ def generate_launch_description():
         default_value = '/home/hydro/dev/manipulator/manipulator/Code/Python/ros2_ws/src/manipulator_ik/data/sine_table.csv',
         description = 'Path to precomputed trajectory csv file'
     )
+    leak_node = Node(
+        package='manipulator_leak',
+        executable='leak_node'
+    )
+
 
     servo_node = Node(
         package = 'manipulator_servos',
@@ -31,6 +36,7 @@ def generate_launch_description():
     return LaunchDescription([
         csv_path_arg,
         servo_node,
+        leak_node,
         homing_node,
         playback_node
     ])

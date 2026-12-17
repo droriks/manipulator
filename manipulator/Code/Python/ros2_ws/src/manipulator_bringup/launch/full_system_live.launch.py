@@ -23,6 +23,11 @@ def generate_launch_description():
         package='manipulator_homing',
         executable='homing_node'
     )
+    leak_node = Node(
+        package='manipulator_leak',
+        executable='leak_node'
+    )
+
 
     servo_node = Node(
         package='manipulator_servos',
@@ -73,6 +78,7 @@ def generate_launch_description():
         publish_rate_arg,
         homing_node,
         servo_node,
+        leak_node,
         ik_node,
         sine_wave_node
     ])

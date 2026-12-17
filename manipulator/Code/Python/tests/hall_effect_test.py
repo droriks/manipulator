@@ -1,3 +1,5 @@
+# NOTE: the hall effect sensor is no longer used on the robot. GPIO 23 is now the moisture
+# sensor power pin (see moisture_test.py and the leak node).
 from gpiozero import DigitalInputDevice
 from signal import pause
 

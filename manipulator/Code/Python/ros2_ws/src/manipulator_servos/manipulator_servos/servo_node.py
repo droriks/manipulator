@@ -1,5 +1,6 @@
 import rclpy
 from rclpy.node import Node
+from std_msgs.msg import Bool
 from manipulator_interfaces.msg import JointAngles, HomingStatus
 from adafruit_pca9685 import PCA9685
 import board
@@ -27,6 +28,14 @@ class ServoNode(Node):
         # so the IK's reference frame matches the physical home position
         self.offsets = [0.0, 0.0, 0.0]
 
+        # Leak handling: once tripped, PWM is cut and commands are ignored for good.
+        # The leak node publishes continuously, so silence from it also trips this.
+        self.leak_detected = False
+        self.leak_timeout = 3.0         # s without a leak message, once one has arrived
+        self.leak_startup_grace = 10.0  # s to wait for the first leak message
+        self.last_leak_msg = None       # time of last leak message (None = none yet)
+        self.start_time = self.get_clock().now()
+
         # --- Subscribers ---
 
         # Homing status: fired once when homing completes
@@ -46,6 +55,15 @@ class ServoNode(Node):
             10
         )
 
+        # Leak flag from leak_node
+        self.leak_sub = self.create_subscription(
+            Bool,
+            'leak',
+            self.leak_callback,
+            10
+        )
+        self.create_timer(0.5, self.leak_watchdog)
+
         self.get_logger().info('Servo Node Started — waiting for homing')
 
     def homing_status_callback(self, msg):
@@ -61,8 +79,39 @@ class ServoNode(Node):
             )
             self.get_logger().info('Ready for IK commands')
 
+    def leak_callback(self, msg):
+        self.last_leak_msg = self.get_clock().now()
+        if msg.data:
+            self.trip('leak reported by leak_node')
+
+    def leak_watchdog(self):
+        """Treat a dead leak node as a leak (fail safe)."""
+        if self.leak_detected:
+            return
+        now = self.get_clock().now()
+        if self.last_leak_msg is None:
+            silent = (now - self.start_time).nanoseconds / 1e9
+            limit = self.leak_startup_grace
+        else:
+            silent = (now - self.last_leak_msg).nanoseconds / 1e9
+            limit = self.leak_timeout
+        if silent > limit:
+            self.trip(f'no message from leak_node for {silent:.1f} s')
+
+    def trip(self, reason):
+        """Cut the PWM on every servo channel and ignore all further commands."""
+        if self.leak_detected:
+            return
+        self.leak_detected = True
+        for ch in self.channels:
+            self.pca.channels[ch].duty_cycle = 0
+        self.get_logger().error(
+            f'STOPPED: {reason}. Servo PWM cut; ignoring commands until restart.')
+
     def joint_callback(self, msg):
         """Called for every IK command. Apply offsets before commanding servos."""
+        if self.leak_detected:
+            return
         if not self.homed:
             self.get_logger().warn('Not homed yet — ignoring IK command')
             return
