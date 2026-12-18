@@ -5,6 +5,7 @@ positions into tank positions, for things at the depth the ruler was held at.
 
     python calibrate_scale.py add --depth-in 6      # photo + click the tape edges; repeat
     python calibrate_scale.py solve                 # combine the placements
+    python calibrate_scale.py solve --camera-height-mm 1295   # also check against the tape
 
 add: a live, lens-corrected preview; SPACE takes the photo. Then click the right edge of every
 tape, in order along the ruler, without skipping one. The inset at the top left magnifies the
@@ -12,8 +13,14 @@ area under the mouse. Backspace removes the last click, Enter saves, Esc throws 
 
 Hold the ruler flat at the fish's depth, and use several placements in different directions
 and parts of the area the fish uses: lengthwise, crosswise, diagonal. If they agree, the scale
-is the same across the image. Placements at two depths (say 6 and 12 in) give the scale at any
-depth: water makes things look closer, so the scale depends on how deep the fish is.
+is the same across the image. Water makes things look closer, so the scale depends on how deep
+the fish is: each inch deeper adds 25.4 / (1.333 * focal length px) mm/px. Placements at one depth
+plus that rule give the scale at any depth; placements at two depths (say 6 and 12 in) measure
+the rule instead of assuming it.
+
+--camera-height-mm (tape from the front of the lens down to the water surface) checks the result:
+the camera should sit at focal length * mm/px - depth / 1.333 above the water. A mismatch of more
+than a few percent means a wrong depth or tape spacing, a tilted camera, or a misread tape.
 
 Writes into <session>/calibration/:
     ruler/placementNN.png, .json   each lens-corrected photo and its clicked points
@@ -35,6 +42,7 @@ from calibrate_lens import load_lens
 from session import SESSIONS, latest_session
 
 MM_PER_IN = 25.4
+N_WATER = 1.333         # refractive index; things at depth d look d / N_WATER below the surface
 INSET = 61              # full-resolution px around the mouse shown in the magnifier
 ZOOM = 6
 
@@ -102,16 +110,21 @@ def click_points(image):
         view = image.copy()
         for k, (x, y) in enumerate(pts):
             cv2.drawMarker(view, (int(round(x)), int(round(y))), (0, 0, 255),
-                           cv2.MARKER_CROSS, 14, 1)
+                           cv2.MARKER_CROSS, 16, 2)
             cv2.putText(view, str(k + 1), (int(x) + 6, int(y) - 6), cv2.FONT_HERSHEY_SIMPLEX,
-                        0.5, (0, 0, 255), 1)
+                        0.6, (0, 0, 255), 2)
         mx = min(max(mouse[0], 0), image.shape[1] - 1)
         my = min(max(mouse[1], 0), image.shape[0] - 1)
         crop = padded[my:my + INSET, mx:mx + INSET]
         inset = cv2.resize(crop, None, fx=ZOOM, fy=ZOOM, interpolation=cv2.INTER_NEAREST)
+        # 3 px thick so the window's downscaling can't drop a line; the gap keeps the target
+        # pixel itself visible
         c = half * ZOOM + ZOOM // 2
-        cv2.line(inset, (c, 0), (c, inset.shape[0] - 1), (0, 255, 0), 1)
-        cv2.line(inset, (0, c), (inset.shape[1] - 1, c), (0, 255, 0), 1)
+        gap = 2 * ZOOM
+        end = inset.shape[0] - 1
+        for a, b in ((0, c - gap), (c + gap, end)):
+            cv2.line(inset, (c, a), (c, b), (0, 255, 0), 3)
+            cv2.line(inset, (a, c), (b, c), (0, 255, 0), 3)
         view[:inset.shape[0], :inset.shape[1]] = inset
         cv2.rectangle(view, (0, 0), (inset.shape[1], inset.shape[0]), (255, 255, 255), 2)
         cv2.putText(view, f"{len(pts)} clicked", (10, inset.shape[0] + 30),
@@ -247,15 +260,31 @@ def solve(args):
         if args.depth_in is None:
             print(f"homography.npy uses the mean depth, {depth:g} in "
                   f"(pick another with --depth-in)")
+        physics = MM_PER_IN / (N_WATER * f_px)
+        print(f"  Water alone predicts {physics:.5f} per inch "
+              f"({(slope / physics - 1) * 100:+.1f}% off)")
     else:
         scales = np.array([p["mm_per_px"] for p in placements])
         mm_per_px = float(scales.mean())
         spread = float((scales.max() - scales.min()) / mm_per_px * 100)
         depth = depths[0] if depths else None
-        if args.depth_in is not None and args.depth_in != depth:
-            sys.exit(f"Placements are all at depth {depth} in; the scale at another depth needs "
-                     "placements at a second depth.")
         print(f"\nPlacements differ by {spread:.2f}% (max - min).")
+        if depth is not None:
+            slope = MM_PER_IN / (N_WATER * f_px)
+            intercept = mm_per_px - slope * depth
+            result["mm_per_px_vs_depth_in"] = {"intercept": float(intercept),
+                                               "slope": float(slope),
+                                               "slope_from": "refraction, not measured"}
+            print(f"Scale vs depth (from refraction): mm/px = {intercept:.5f} + {slope:.5f} "
+                  f"* depth_in")
+            if args.depth_in is not None and args.depth_in != depth:
+                mm_per_px = intercept + slope * args.depth_in
+                print(f"homography.npy is for {args.depth_in:g} in deep, extrapolated from "
+                      f"the placements at {depth:g} in")
+                depth = args.depth_in
+        elif args.depth_in is not None:
+            sys.exit("The placements have no depth; add them with --depth-in to get the scale "
+                     "at another depth.")
         if len(placements) == 1:
             print("Only one placement: add others in different directions to check that the "
                   "scale is the same across the image.")
@@ -263,6 +292,20 @@ def solve(args):
     if spread > 2:
         print("More than 2% apart: check that the ruler lay flat and at the same depth each "
               "time, and that the camera points straight down.")
+
+    if args.camera_height_mm is not None:
+        if depth is None:
+            sys.exit("--camera-height-mm needs placements added with --depth-in")
+        implied = f_px * mm_per_px - depth * MM_PER_IN / N_WATER
+        off = (implied / args.camera_height_mm - 1) * 100
+        print(f"\nCamera height: tape {args.camera_height_mm:.0f} mm, calibration says "
+              f"{implied:.0f} mm ({off:+.1f}%)")
+        if abs(off) > 3:
+            print("More than 3% apart: check the depth, the tape spacing (--spacing-in), that "
+                  "the camera points straight down, and the tape reading.")
+        result["camera_height_mm"] = {"tape": args.camera_height_mm,
+                                      "from_calibration": float(implied),
+                                      "percent_off": float(off)}
 
     distance_ft = f_px * mm_per_px / MM_PER_IN / 12
     print(f"\nScale: {mm_per_px:.4f} mm/px ({1 / mm_per_px:.3f} px/mm)"
@@ -304,7 +347,10 @@ def main():
     p.add_argument("--session", help="default: the latest session")
     p = sub.add_parser("solve", help="combine the placements into the session's scale")
     p.add_argument("--depth-in", type=float,
-                   help="depth to give the scale for (needs placements at two depths)")
+                   help="depth to give the scale for (default: the placements' depth, or the "
+                        "mean of their depths)")
+    p.add_argument("--camera-height-mm", type=float,
+                   help="tape measure, front of the lens to the water surface; checks the scale")
     p.add_argument("--session", help="default: the latest session")
     args = parser.parse_args()
     if args.cmd == "add":
