@@ -1,1 +1,4 @@
 venv/
+# recorded videos, images and calibration: back up to Drive or an external drive instead
+data/
+__pycache__/
