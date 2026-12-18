@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Manual test for the roll servo (PCA9685 channel 8). No ROS."""
+"""Manual test for the roll servo (PCA9685 channel 0). No ROS."""
 
 from adafruit_pca9685 import PCA9685
 import board
 import busio
 
-CHANNEL = 2
+CHANNEL = 0
 MIN_PULSE = 500    # us
 MAX_PULSE = 2500   # us
 

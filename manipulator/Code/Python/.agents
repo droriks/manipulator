@@ -24,7 +24,7 @@ file), which differs from the dev machine's path. `servo_node` and `homing_node`
 |---|---|
 | Servo driver | PCA9685 over I2C, 50 Hz |
 | Leg 1 / 2 / 3 servos | PCA channels 1 / 4 / 7 |
-| Roll servo | PCA channel 2 (`roll_test.py` docstring says 8; the code uses 2) |
+| Roll servo | PCA channel 0 (moved from 2 on 2026-11-05) |
 | Leg 1 / 2 / 3 limit switches | GPIO 17 / 27 / 22, `Button(pull_up=True)` |
 | Hall effect sensor | GPIO 23, only in `tests/hall_effect_test.py`. No longer used on the robot; GPIO 23 is now the moisture sensor's power pin |
 | Moisture sensor (LM393 board) | VCC = physical pin 16 (BCM 23, driven high by the script), DO = physical pin 18 (BCM 24), GND any ground. Used by `tests/moisture_test.py` and `leak_node` |
