@@ -1,0 +1,37 @@
+{
+  "created": "2026-12-17T21:19:29",
+  "camera": "Logitech C920",
+  "resolution": [
+    1920,
+    1080
+  ],
+  "note": "Valid only at this resolution and the focus in set_camera.sh (focus_absolute).",
+  "video": "data/lens/checkerboard.avi",
+  "views": 60,
+  "corners": 13622,
+  "rms_px": 1.1926,
+  "camera_matrix": [
+    [
+      1404.0413921661698,
+      0.0,
+      932.1247417669177
+    ],
+    [
+      0.0,
+      1404.58504593539,
+      520.8243023918781
+    ],
+    [
+      0.0,
+      0.0,
+      1.0
+    ]
+  ],
+  "dist_coeffs": [
+    0.014940627231727382,
+    -0.06923713109242055,
+    -0.0012793666502609528,
+    -6.728244674615543e-05,
+    0.0
+  ]
+}
