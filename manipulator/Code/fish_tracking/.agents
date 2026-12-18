@@ -1,0 +1,114 @@
+# Fish tracking: agent guide
+
+Read this instead of the whole folder. Paths are relative to this directory (`Code/fish_tracking`).
+Written 2026-12-18 against commit 956891b. If code and this file disagree, trust the code and
+update this file. The robot itself (ROS 2, servos, IK) is documented in `../Python/.agents`.
+
+## What it is
+
+An overhead camera films the robotic fish (the tail manipulator in `../Python`) swimming in a
+tank, and these scripts turn the video into tail-beat frequency and amplitude, swimming speed and
+heading. The fish is tethered and swims roughly along one direction in the frame.
+
+- Camera: Logitech C920 at `/dev/video2` (`CAMERA_INDEX` in `camera.py`), 1920x1080 MJPG, 30 fps,
+  pointing straight down, lens about 1283 mm above the water (2026-12-18).
+- Manual exposure/gain/white balance/focus come from `set_camera.sh`. OpenCV resets them when it
+  opens the device, so `camera.open_camera()` runs the script after the stream is up. Lens
+  calibration is only valid at `focus_absolute=0` and 1920x1080.
+- Python: `venv/` here (`source venv/bin/activate`); only numpy and opencv-python are needed.
+- `data/` is git-ignored (videos are large): sessions live only on this machine and its backups.
+
+## Fish appearance (what the tracker relies on)
+
+- The hull is a black cylinder, about 340 mm long as tracked (nose dome included). The fin is a
+  black crescent on a rod behind a clear/grey servo housing. Thin tether lines run off the back.
+- From 2026-12-18 run03 on, the cylinder is painted: a **green band 45 mm wide at the tail end** and
+  a **pink/orange band 50 mm wide at the nose end**, inner edges **207.5 mm** apart. run01/run02
+  are unpainted.
+- With the room's middle lights off (all runs since 2026-12-18 10:50), the whole tank reads olive
+  (HSV hue 20-50, saturation often above 150), and the hull/fin read about gray 4. The tank floor
+  has dark steel bars that the black hull crosses; they defeat simple darkness thresholds.
+
+## Workflow, one session per camera setup
+
+```
+python session.py new                   # data/sessions/<date>/ with notes.md template
+python calibrate_lens.py record|solve|check   # once ever, in air (already done: lens_calibration.json)
+python calibrate_scale.py add --depth-in 3     # ruler in the tank, repeat for several placements
+python calibrate_scale.py solve --camera-height-mm 1283
+python capture_background.py            # empty tank -> background/empty_tank.png (mean frame)
+python record.py --theta-amplitude-deg 15 --period-s 0.75 --battery-v 7.9   # -> runs/runNN/
+python track.py runNN [--video raw_cropped.mp4]
+```
+
+`session.py run` also makes a run folder, but `record.py` does this itself. Fill in `notes.md`
+(camera height, lighting, water level, which runs are useful) as you go.
+
+## Files of a session (`data/sessions/<name>/`)
+
+- `notes.md`: the human log; read it first. It says which runs are good and why.
+- `calibration/scale.json`, `homography.npy`: lens-corrected px -> mm, origin at the image center
+  (principal point), x right, y down. Valid at `depth_in` (fish depth; 3 in for 2026-12-18).
+  `mm_per_px_vs_depth_in` gives the scale at other depths (slope from water refraction).
+- `background/empty_tank.png`: per-pixel mean of the empty tank, BGR.
+- `runs/runNN/raw.mp4`: exactly as captured, NOT lens-corrected. `frames.csv` (frame, t_s) holds
+  the true frame times; don't assume 30 fps. `meta.json`: gait (from the launch command),
+  battery, notes, and `video.start_frame` (the frame the fish starts swimming) and
+  `video.crops` (`{name: first raw frame}` of trimmed copies, filled in by `track.py`).
+- A user-trimmed `raw_cropped.mp4` may sit beside `raw.mp4`; track it with `--video`.
+
+`session.py`'s docstring still lists `colors.json` and `silhouette.mp4`; nothing writes those.
+
+## Scripts
+
+- `camera.py`: `open_camera()`, `save_camera_settings()` (v4l2 controls to a text file).
+- `cam_test.py`: bare live preview.
+- `record.py`: preview; SPACE starts recording into `preroll.mp4`; **m** (once the fish swims)
+  deletes the pre-roll and starts `raw.mp4` there (press again to restart); SPACE/q stops.
+  Frames are encoded on a separate thread. Gait flags or `--like runNN` fill `meta.json`.
+- `calibrate_lens.py`: checkerboard lens calibration -> `lens_calibration.json` (committed;
+  rms 1.19 px). `load_lens(resolution=(w, h))` returns `K, dist`.
+- `calibrate_scale.py`: clicked tape marks on a ruler -> `scale.json`, `homography.npy`.
+- `track.py`: the tracker (below).
+
+## track.py
+
+Lens correction is applied to the measured points only (`to_mm`: `cv2.undistortPoints(..., P=K)`
+then the homography), never to the frames. So `overlay.mp4` is drawn on the distorted frames in
+raw pixels, and every number in `track.csv`/`summary.json` is corrected.
+
+Per frame, the body comes from:
+1. **bands** (`measure_bands`): green and pink blobs (`GREEN_HSV`, `PINK_HSV`, at least
+   `MIN_BAND_PX`, AND differing from the empty tank by `BAND_VS_TANK`) whose centroids are 255 mm
+   (+-25%) apart. Green -> pink is the heading. Center = midpoint of the inner edges; rear/nose =
+   outer edges. The inner-edge gap by the session calibration is logged as `band_gap_mm`; the run's
+   median rescales all mm columns by 207.5 / gap (skipped beyond +-15% or with `--no-band-scale`).
+2. **dark** fallback (`measure_dark`): pixels below gray `DARK` (10) and `DARKER_BY` (10) darker
+   than the empty tank; the largest blob after closing/opening is the hull, the PCA axis its
+   direction. Nose end follows the previous frame; with no history, the fin's side is the rear
+   (so the first frames of a clip, before the fin shows, are "not found").
+
+The fin is the largest dark blob outside the body, 0.4-1.4 body lengths behind the rear and within
+40 deg of straight back. `tail_deg` = angle from the rear point to the fin centroid relative to
+straight back (not the servo angle; reads about 11.6 deg for a 15 deg command).
+
+Summary: tail-beat frequency = FFT peak of `tail_deg` resampled at 30 Hz; amplitude = (p95 - p5)/2.
+Speed: net displacement / time, plus per-frame `speed_mm_s` / `fwd_speed_mm_s` averaged over one
+tail beat (median and p90 in the summary). The fish's speed isn't steady within a run (it
+surges then drifts back on the tether), so the per-beat numbers are the useful ones.
+
+`--band-check N` saves `band_check.png` for one frame with the band colors tinted and prints each
+candidate blob's median HSV: use it on the first painted run. **The band colors were only tested
+on bands painted digitally onto run02 frames** (gap measured 207.1-209.8 mm); tune the HSV ranges
+from real footage if bands are missed. Note the gap is measured on the top of the cylinder, so the
+band scale is for that surface, a few percent off the centerline's.
+
+`DARK` is right at the edge: a 1-gray-level change in how the background is converted moved
+detection from 95.2% to 97.6% on run02.
+
+## Reference results
+
+2026-12-18 run02 (`raw_cropped.mp4`, unpainted, theta 15 deg, period 0.75 s, ~3 in deep):
+828 frames, body found 97.6%, fin 77.9% (the fin is out of frame for the first ~200),
+tail beat 1.338 Hz (commanded 1.333), tail amplitude +-11.6 deg, body 341 mm,
+per-beat speed median 26.7 mm/s, p90 71.9 mm/s. Runs in about 35 s.

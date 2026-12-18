@@ -13,6 +13,8 @@ roll servo. The platform is commanded by height, psi, theta; roll is an independ
 - `tests/`: standalone, non-ROS scripts the user runs by hand to troubleshoot hardware. Not
   automated tests. The `test/` folder in each ROS package is only ament lint boilerplate.
 - Siblings `../Matlab`, `../Arduino`: IK solvers and servo sketches (not reviewed for this guide).
+- Sibling `../fish_tracking`: overhead-camera tracking of the fish swimming in the tank; it has
+  its own guide, `../fish_tracking/.agents`.
 
 The nodes use Raspberry Pi-style GPIO/I2C libraries (`board`, `busio`, `gpiozero`). The robot's
 checkout appears to be `/home/hydro/dev/manipulator/manipulator/...` (hardcoded in a launch
