@@ -1,4 +1,11 @@
 venv/
-# recorded videos, images and calibration: back up to Drive or an external drive instead
-data/
+# recorded videos, images and calibration: back up to Drive or an external drive instead.
+# Only the notes and each run's small text files are committed
+data/**
+!data/**/
+!data/sessions/*/notes.md
+!data/sessions/*/runs/*/meta.json
+!data/sessions/*/runs/*/frames.csv
+!data/sessions/*/runs/*/track.csv
+!data/sessions/*/runs/*/summary.json
 __pycache__/

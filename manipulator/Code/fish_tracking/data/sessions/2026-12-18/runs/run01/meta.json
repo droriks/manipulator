@@ -1,0 +1,38 @@
+{
+  "recorded": "2026-12-18T11:01:13",
+  "gait": {
+    "period_s": 0.7,
+    "height_center_mm": null,
+    "height_amplitude_mm": null,
+    "psi_amplitude_deg": 15.0,
+    "theta_amplitude_deg": null,
+    "roll_center_deg": null,
+    "roll_amplitude_deg": null,
+    "launch_command": "ros2 launch manipulator_bringup full_system_live.launch.py psi_amplitude:=15.0 period:=0.7"
+  },
+  "battery_voltage_v": 7.9,
+  "notes": "Not useful: wrong psi/theta settings, so the tail barely moved. Period was 0.7 (launch command corrected; it was typed as 0.75). Marks from the old multi-mark version of record.py.",
+  "video": {
+    "frames": 1024,
+    "duration_s": 34.08,
+    "fps_measured": 30.017,
+    "fps_in_file": 30.0,
+    "frame_gaps_over_1.5x": 0,
+    "resolution": [
+      1920,
+      1080
+    ],
+    "stopped_by": "key",
+    "marks": [
+      {
+        "frame": 32,
+        "t_s": 1.071
+      },
+      {
+        "frame": 114,
+        "t_s": 3.801
+      }
+    ],
+    "ended": "2026-12-18T11:01:47"
+  }
+}

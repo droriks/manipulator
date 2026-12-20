@@ -1,0 +1,30 @@
+{
+  "recorded": "2026-12-19T19:26:42",
+  "gait": {
+    "period_s": null,
+    "height_center_mm": null,
+    "height_amplitude_mm": null,
+    "psi_amplitude_deg": null,
+    "theta_amplitude_deg": null,
+    "roll_center_deg": null,
+    "roll_amplitude_deg": null,
+    "launch_command": ""
+  },
+  "battery_voltage_v": null,
+  "notes": "band color test",
+  "video": {
+    "frames": 935,
+    "duration_s": 31.117,
+    "fps_measured": 30.016,
+    "fps_in_file": 30.0,
+    "frame_gaps_over_1.5x": 0,
+    "resolution": [
+      1920,
+      1080
+    ],
+    "stopped_by": "key",
+    "started_by": "SPACE (no m)",
+    "preroll_discarded_s": 0.0,
+    "ended": "2026-12-19T19:27:13"
+  }
+}

@@ -21,7 +21,8 @@ heading. The fish is tethered and swims roughly along one direction in the frame
   Never run video jobs in parallel. `track.py` pins itself to one core and pauses at 72 C until
   60 C (a 30 s video takes about 4 min); do the same in any other heavy script. `record.py` has
   no such pauses: keep recordings short and don't track while recording.
-- `data/` is git-ignored (videos are large): sessions live only on this machine and its backups.
+- In `data/`, only `notes.md` and each run's `meta.json`, `frames.csv`, `track.csv` and `summary.json` are
+  in git. Videos, images and calibration are ignored: they live only on this machine and its backups.
 
 ## Fish appearance (what the tracker relies on)
 
@@ -139,7 +140,7 @@ per-beat speed median 26.7 mm/s, p90 71.9 mm/s.
 
 2026-12-19 run01 (painted, drifting, not swimming, "band color test"): 935 frames, bands
 and fin 98.4%; all 15 misses are cut-off frames. Heading -12 to +10 deg, median frame-to-frame step
-0.15 deg (max 1.4). Its `tail_beat_hz` is meaningless. Not yet tested on a painted fish swimming.
+0.15 deg (max 1.4). Its `tail_beat_hz` is meaningless.
 
 2026-12-20, painted fish turning (bands found in 93.5-100% of frames). Same bias and stroke (psi
 5+-10, theta 8+-16, roll_center 10), steady turn rates from `plot_turns.py`:

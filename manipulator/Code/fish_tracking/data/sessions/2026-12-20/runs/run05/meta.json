@@ -1,0 +1,30 @@
+{
+  "recorded": "2026-12-20T12:24:29",
+  "gait": {
+    "period_s": 0.4,
+    "height_center_mm": null,
+    "height_amplitude_mm": null,
+    "psi_amplitude_deg": 8.75,
+    "theta_amplitude_deg": 14.0,
+    "roll_center_deg": 10.0,
+    "roll_amplitude_deg": null,
+    "launch_command": "ros2 launch manipulator_bringup full_system_live.launch.py roll_center:=10.0 psi_center:=6.25 psi_amplitude:=8.75 theta_center:=10.0 theta_amplitude:=14.0 period:=0.4"
+  },
+  "battery_voltage_v": 11.7,
+  "notes": "theta_center 10, psi_center 6.25",
+  "video": {
+    "frames": 626,
+    "duration_s": 20.825,
+    "fps_measured": 30.011,
+    "fps_in_file": 30.0,
+    "frame_gaps_over_1.5x": 0,
+    "resolution": [
+      1920,
+      1080
+    ],
+    "stopped_by": "key",
+    "started_by": "SPACE (no m)",
+    "preroll_discarded_s": 0.0,
+    "ended": "2026-12-20T12:24:50"
+  }
+}

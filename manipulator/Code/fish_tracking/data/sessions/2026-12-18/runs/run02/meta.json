@@ -1,0 +1,48 @@
+{
+  "recorded": "2026-12-18T11:08:50",
+  "gait": {
+    "period_s": 0.75,
+    "height_center_mm": 107.5,
+    "height_amplitude_mm": 0.0,
+    "psi_amplitude_deg": 0.0,
+    "theta_amplitude_deg": 15.0,
+    "roll_center_deg": 90.0,
+    "roll_amplitude_deg": 0.0,
+    "launch_command": "ros2 launch manipulator_bringup full_system_live.launch.py theta_amplitude:=15.0 period:=0.75"
+  },
+  "battery_voltage_v": 7.9,
+  "notes": "Fish ~3 in deep (matches the scale depth). Marks were mis-pressed; start_frame chosen from the video.",
+  "video": {
+    "frames": 4492,
+    "duration_s": 149.698,
+    "fps_measured": 30.0,
+    "fps_in_file": 30.0,
+    "frame_gaps_over_1.5x": 0,
+    "resolution": [
+      1920,
+      1080
+    ],
+    "stopped_by": "key",
+    "ended": "2026-12-18T11:11:20",
+    "marks_as_pressed": [
+      {
+        "frame": 3879,
+        "t_s": 129.298
+      },
+      {
+        "frame": 3904,
+        "t_s": 130.134
+      },
+      {
+        "frame": 4416,
+        "t_s": 147.196
+      }
+    ],
+    "start_frame": 3879,
+    "start_note": "Fish swimming from here (first m, 129.3 s). Frames before it are placing the fish and drifting; raw.mp4 still holds them (recorded before record.py discarded the pre-roll).",
+    "crops": {
+      "raw_cropped.mp4": 3660
+    }
+  },
+  "fish_depth_in": 3.0
+}
