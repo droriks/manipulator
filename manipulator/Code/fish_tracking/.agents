@@ -83,6 +83,8 @@ differ by 10 or more, so the older one would probably have worked.)
   rms 1.19 px). `load_lens(resolution=(w, h))` returns `K, dist`.
 - `calibrate_scale.py`: clicked tape marks on a ruler -> `scale.json`, `homography.npy`.
 - `track.py`: the tracker (below).
+- `plot_turns.py`: report figures of the 2026-12-20 turning runs -> `figures/` (committed). Needs
+  matplotlib, which is in the system Python but not in `venv/`.
 
 ## track.py
 
@@ -139,10 +141,29 @@ per-beat speed median 26.7 mm/s, p90 71.9 mm/s.
 and fin 98.4%; all 15 misses are cut-off frames. Heading -12 to +10 deg, median frame-to-frame step
 0.15 deg (max 1.4). Its `tail_beat_hz` is meaningless. Not yet tested on a painted fish swimming.
 
-## Next steps (2026-12-20)
+2026-12-20, painted fish turning (bands found in 93.5-100% of frames). Same bias and stroke (psi
+5+-10, theta 8+-16, roll_center 10), steady turn rates from `plot_turns.py`:
 
-1. Record the painted fish swimming (~30 s, with the gait flags), track it, and check the overlay:
-   the bands have only been tested on a drifting fish.
-2. Find out why the band gap varies across the frame before trusting mm values to better than a
+| Period | fast_fraction | Turn rate (deg/s) | Radius (m) | Runs |
+|---|---|---|---|---|
+| 0.5 s | 0.5 (even) | 1.3 | 6.2 | run04 |
+| 0.7 s | 0.5 | 2.7 | 2.3 | run09 |
+| 0.7 s | 0.35 | 4.4, 3.2 | 1.2, 1.8 | run06, run07 |
+| 0.8 s | 0.3 | 5.5, 6.4 | 1.1, 0.8 | run10, run11 |
+
+Identical runs differ by about 1 deg/s. Preliminary: one direction only, and an even beat at 0.8 s was
+never run, so the effects of the period and the uneven stroke aren't separated.
+
+**Tracker weakness:** footage of the fish being placed can spoil the summary. In run10 the bands were
+lost for about a second before it swam, the dark fallback misread the heading, and `tail_beat_hz` (and
+so the speeds) came out wrong. Start runs with **m**. `mean_speed_mm_s` is straight-line, so it means
+little in a turn, and `heading_deg` wraps at +-180.
+
+## Next steps (2026-12-20, testing stopped here for the report)
+
+1. Back up `data/` (the user is putting it on Google Drive) and get the laptop's fans checked: they
+   still read 0 RPM after a BIOS change, though one tracking job at a time stayed under 72 C.
+2. If testing resumes: even beat at 0.8 s, then a turn the other way (the mirrored gait would hit a
+   limit switch, see `../Python/.agents`), and fix the sinking.
+3. Find out why the band gap varies across the frame before trusting mm values to better than a
    few percent.
-3. Get the laptop's fans checked, and back up `data/` (it isn't on GitHub).
