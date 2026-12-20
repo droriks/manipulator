@@ -19,7 +19,8 @@ heading. The fish is tethered and swims roughly along one direction in the frame
 - **This laptop powers off under CPU load** (3 times on 2026-12-19, seconds after starting
   `track.py`, twice with two runs in parallel; fans read 0 RPM, so overheating is suspected).
   Never run video jobs in parallel. `track.py` pins itself to one core and pauses at 72 C until
-  60 C (a 30 s video takes about 4 min); do the same in any other heavy script.
+  60 C (a 30 s video takes about 4 min); do the same in any other heavy script. `record.py` has
+  no such pauses: keep recordings short and don't track while recording.
 - `data/` is git-ignored (videos are large): sessions live only on this machine and its backups.
 
 ## Fish appearance (what the tracker relies on)
@@ -45,6 +46,13 @@ python capture_background.py            # empty tank -> background/empty_tank.pn
 python record.py --theta-amplitude-deg 15 --period-s 0.75 --battery-v 7.9   # -> runs/runNN/
 python track.py runNN [--video raw_cropped.mp4]
 ```
+
+**New day, camera not moved:** skip the lens and scale steps with
+`python session.py new --copy-calibration-from 2026-12-19`, then take a new background. It doesn't
+copy the background. A 5 s capture is still worth it: the tracker compares every frame to it, and
+comparing it with the last session's shows whether the camera or the tank changed. (2026-12-18 vs
+12-19: shift about 0.6 px by `cv2.phaseCorrelate`, median difference 2 levels, 1.5% of pixels
+differ by 10 or more, so the older one would probably have worked.)
 
 `session.py run` also makes a run folder, but `record.py` does this itself. Fill in `notes.md`
 (camera height, lighting, water level, which runs are useful) as you go.
@@ -98,7 +106,7 @@ Per frame, the body comes from:
 
 Cut-off frames: some frames repeat one row from some point to the bottom (USB glitch, 39 of 935 in
 2026-12-19 run01). `cut_row` detects them; those rows are replaced by the empty tank, and a body or
-fin reaching them counts as not found.
+fin reaching them counts as not found. A different USB port or cable was suggested; not tried yet.
 
 The fin is the largest dark blob outside the body, 0.4-1.4 body lengths behind the rear and within
 40 deg of straight back. `tail_deg` = angle from the rear point to the fin centroid relative to
@@ -130,3 +138,11 @@ per-beat speed median 26.7 mm/s, p90 71.9 mm/s.
 2026-12-19 run01 (painted, drifting, not swimming, "band color test"): 935 frames, bands
 and fin 98.4%; all 15 misses are cut-off frames. Heading -12 to +10 deg, median frame-to-frame step
 0.15 deg (max 1.4). Its `tail_beat_hz` is meaningless. Not yet tested on a painted fish swimming.
+
+## Next steps (2026-12-20)
+
+1. Record the painted fish swimming (~30 s, with the gait flags), track it, and check the overlay:
+   the bands have only been tested on a drifting fish.
+2. Find out why the band gap varies across the frame before trusting mm values to better than a
+   few percent.
+3. Get the laptop's fans checked, and back up `data/` (it isn't on GitHub).
