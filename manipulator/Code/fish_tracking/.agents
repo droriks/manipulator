@@ -1,7 +1,7 @@
 # Fish tracking: agent guide
 
 Read this instead of the whole folder. Paths are relative to this directory (`Code/fish_tracking`).
-Written 2026-12-18 against commit 956891b. If code and this file disagree, trust the code and
+Written 2026-12-18, track.py parts updated 2026-12-19. If code and this file disagree, trust the code and
 update this file. The robot itself (ROS 2, servos, IK) is documented in `../Python/.agents`.
 
 ## What it is
@@ -16,15 +16,20 @@ heading. The fish is tethered and swims roughly along one direction in the frame
   opens the device, so `camera.open_camera()` runs the script after the stream is up. Lens
   calibration is only valid at `focus_absolute=0` and 1920x1080.
 - Python: `venv/` here (`source venv/bin/activate`); only numpy and opencv-python are needed.
+- **This laptop powers off under CPU load** (3 times on 2026-12-19, seconds after starting
+  `track.py`, twice with two runs in parallel; fans read 0 RPM, so overheating is suspected).
+  Never run video jobs in parallel. `track.py` pins itself to one core and pauses at 72 C until
+  60 C (a 30 s video takes about 4 min); do the same in any other heavy script.
 - `data/` is git-ignored (videos are large): sessions live only on this machine and its backups.
 
 ## Fish appearance (what the tracker relies on)
 
 - The hull is a black cylinder, about 340 mm long as tracked (nose dome included). The fin is a
   black crescent on a rod behind a clear/grey servo housing. Thin tether lines run off the back.
-- From 2026-12-18 run03 on, the cylinder is painted: a **green band 45 mm wide at the tail end** and
+- From 2026-12-19 run01 on, the cylinder is painted: a **green band 45 mm wide at the tail end** and
   a **pink/orange band 50 mm wide at the nose end**, inner edges **207.5 mm** apart. run01/run02
-  are unpainted.
+  (both 2026-12-18) are unpainted. The silicone sock hides the tail-side 1-2 cm of the green, and
+  black tape covers small parts of it.
 - With the room's middle lights off (all runs since 2026-12-18 10:50), the whole tank reads olive
   (HSV hue 20-50, saturation often above 150), and the hull/fin read about gray 4. The tank floor
   has dark steel bars that the black hull crosses; they defeat simple darkness thresholds.
@@ -78,15 +83,22 @@ then the homography), never to the frames. So `overlay.mp4` is drawn on the dist
 raw pixels, and every number in `track.csv`/`summary.json` is corrected.
 
 Per frame, the body comes from:
-1. **bands** (`measure_bands`): green and pink blobs (`GREEN_HSV`, `PINK_HSV`, at least
-   `MIN_BAND_PX`, AND differing from the empty tank by `BAND_VS_TANK`) whose centroids are 255 mm
-   (+-25%) apart. Green -> pink is the heading. Center = midpoint of the inner edges; rear/nose =
-   outer edges. The inner-edge gap by the session calibration is logged as `band_gap_mm`; the run's
-   median rescales all mm columns by 207.5 / gap (skipped beyond +-15% or with `--no-band-scale`).
+1. **bands** (`find_bands`): the pink band first (`PINK_HSV`, at least `MIN_PINK_PX`); its short
+   direction is the body axis. Then the green pieces (`GREEN_HSV`) on that axis about a band gap
+   away. Pixels must also differ from the empty tank (`PINK_VS_TANK`, `GREEN_VS_TANK`). Green ->
+   pink is the heading. Only inner edges are trusted: center = their midpoint, rear = 45 mm behind
+   the green's, nose = the pink's front edge (so `length_mm` is about 302.5 by construction).
+   The inner-edge gap by the session calibration is `band_gap_mm` (must be within 20% of 207.5);
+   the run's median rescales all mm columns by 207.5 / gap (skipped beyond +-15% or with
+   `--no-band-scale`).
 2. **dark** fallback (`measure_dark`): pixels below gray `DARK` (10) and `DARKER_BY` (10) darker
    than the empty tank; the largest blob after closing/opening is the hull, the PCA axis its
    direction. Nose end follows the previous frame; with no history, the fin's side is the rear
    (so the first frames of a clip, before the fin shows, are "not found").
+
+Cut-off frames: some frames repeat one row from some point to the bottom (USB glitch, 39 of 935 in
+2026-12-19 run01). `cut_row` detects them; those rows are replaced by the empty tank, and a body or
+fin reaching them counts as not found.
 
 The fin is the largest dark blob outside the body, 0.4-1.4 body lengths behind the rear and within
 40 deg of straight back. `tail_deg` = angle from the rear point to the fin centroid relative to
@@ -98,10 +110,12 @@ tail beat (median and p90 in the summary). The fish's speed isn't steady within 
 surges then drifts back on the tether), so the per-beat numbers are the useful ones.
 
 `--band-check N` saves `band_check.png` for one frame with the band colors tinted and prints each
-candidate blob's median HSV: use it on the first painted run. **The band colors were only tested
-on bands painted digitally onto run02 frames** (gap measured 207.1-209.8 mm); tune the HSV ranges
-from real footage if bands are missed. Note the gap is measured on the top of the cylinder, so the
-band scale is for that surface, a few percent off the centerline's.
+candidate blob's median HSV. The HSV ranges were tuned on 2026-12-19 run01 (middle lights off).
+
+**The band gap isn't constant:** in 2026-12-19 run01 it reads about 201 mm mid-frame and 185 mm
+near the right edge. Pitch seen at an angle could explain it (unproven; depth alone wouldn't vary
+with position). So the single run-median factor (1.067 there) leaves mm values uncertain by a few
+percent; angles and frequency are unaffected.
 
 `DARK` is right at the edge: a 1-gray-level change in how the background is converted moved
 detection from 95.2% to 97.6% on run02.
@@ -111,4 +125,8 @@ detection from 95.2% to 97.6% on run02.
 2026-12-18 run02 (`raw_cropped.mp4`, unpainted, theta 15 deg, period 0.75 s, ~3 in deep):
 828 frames, body found 97.6%, fin 77.9% (the fin is out of frame for the first ~200),
 tail beat 1.338 Hz (commanded 1.333), tail amplitude +-11.6 deg, body 341 mm,
-per-beat speed median 26.7 mm/s, p90 71.9 mm/s. Runs in about 35 s.
+per-beat speed median 26.7 mm/s, p90 71.9 mm/s.
+
+2026-12-19 run01 (painted, drifting, not swimming, "band color test"): 935 frames, bands
+and fin 98.4%; all 15 misses are cut-off frames. Heading -12 to +10 deg, median frame-to-frame step
+0.15 deg (max 1.4). Its `tail_beat_hz` is meaningless. Not yet tested on a painted fish swimming.

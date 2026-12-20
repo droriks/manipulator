@@ -9,10 +9,14 @@ Two ways to find the body, chosen per frame:
 
   bands  (fish painted since 2026-12-18 run02) A green band (45 mm wide) at the tail end of the
          cylinder and a pink/orange band (50 mm wide) at the nose end; their inner edges are
-         207.5 mm apart. The green->pink direction is the heading, so nose and tail never get
-         confused, and the bands work even where the black hull crosses the dark frame bars. The
-         measured gap between the inner edges also checks the scale at the fish's actual depth:
-         the run's median ratio 207.5 / measured gap rescales every mm output (--no-band-scale to
+         207.5 mm apart. The pink band is found first (it's clean and wide): its short direction
+         is the body axis. Green pieces on that axis about a band gap behind it are joined (the
+         silicone sock hides the green's tail-side 1-2 cm and black tape splits it). Only the
+         inner edges are trusted, each the median over the band's width; the rear point is
+         45 mm behind the green's inner edge, the nose the pink's front edge. Green->pink is the
+         heading, so nose and tail never get confused, and the bands work even where the black
+         hull crosses the dark frame bars. The measured gap between the inner edges also checks
+         the scale at the fish's actual depth: the run's median ratio 207.5 / measured gap rescales every mm output (--no-band-scale to
          keep the session calibration as is).
   dark   (fallback, and the only way for unpainted runs) The hull and fin are near-black, so a
          pixel counts as fish when it is very dark AND clearly darker than the empty tank there.
@@ -22,8 +26,14 @@ Two ways to find the body, chosen per frame:
          history the fin's side is the rear.
 
 Either way the fin is the largest other dark blob straight behind the body (within 40 deg of its
-axis). Points are lens-corrected and turned into mm with the session's homography.npy (valid at
-the depth the scale was solved for).
+axis).
+
+Some frames come out of the camera cut off: below some row, the last good row repeats to the
+bottom (a USB transfer glitch, about 4% of frames on 2026-12-19). Those rows are replaced with
+the empty tank; the body only counts as found if it stays clear of them (and likewise the fin).
+
+Points are lens-corrected and turned into mm with the session's homography.npy (valid at the depth
+the scale was solved for).
 
 Reads <run>/raw.mp4 (from meta.json's video.start_frame, default 0) or the whole of a trimmed copy
 (--video), plus frames.csv, meta.json and the session's background/empty_tank.png. A trimmed copy
@@ -37,17 +47,19 @@ offset is saved in meta.json under video.crops. Writes into <run>/:
 track.csv: frame (in raw.mp4), t_s (since the start frame), found, method (bands/dark), edge (body
 touches the frame edge), x_mm, y_mm (body center: midway between the bands' inner edges, or the
 dark hull's centroid; image axes, x right, y down, origin at the image center), heading_deg (nose
-direction, 0 = +x, 90 = +y), length_mm (body, nose to rear: outer band edges, or the dark hull's
-ends), nose_/rear_x_mm/_y_mm, band_gap_mm (inner edges' distance by the session calibration,
+direction, 0 = +x, 90 = +y), length_mm (body, nose to rear: about 302.5 mm by construction with
+bands, or the dark hull's ends), nose_/rear_x_mm/_y_mm, band_gap_mm (inner edges' distance by the session calibration,
 before rescaling; 207.5 if the scale is right at the fish's depth), speed_mm_s and fwd_speed_mm_s
 (body center's speed over one tail beat centered on the frame, and its part along the heading),
-fin_found, fin_x_mm, fin_y_mm,
-tail_deg (fin direction from the body's rear, relative to straight back; + = toward +90 deg of
-heading).
+fin_found, fin_x_mm, fin_y_mm, tail_deg (fin direction from the body's rear,
+relative to straight back; + = toward +90 deg of heading), cut_row (first cut-off row, if any).
 """
 import argparse
 import json
+import os
 import sys
+import time
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -65,18 +77,22 @@ FIN_MAX_DEG = 40    # ...and within this angle of straight back (commanded tail 
 HULL_CLOSE = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (21, 21))
 HULL_OPEN = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (15, 15))
 
-# Painted bands (tape-measured on the hull, 2026-12-18)
+# Painted bands (tape-measured on the hull, 2026-12-18). The silicone sock covers the tail-side
+# 1-2 cm of the green band and black tape crosses both, so only the bands' inner edges are trusted
 GREEN_W_MM, PINK_W_MM = 45.0, 50.0
 BAND_GAP_MM = 207.5                                  # inner edge to inner edge
-BAND_CENTERS_MM = BAND_GAP_MM + GREEN_W_MM / 2 + PINK_W_MM / 2      # 255 mm
-BAND_TOL = 0.25     # band centroids must be this close (fraction) to BAND_CENTERS_MM apart
-MIN_BAND_PX = 1200  # a fully visible band is about 47 x 130 px
-# OpenCV HSV (H 0-179). Untested on the painted fish yet: check with --band-check on a new run.
-# With the middle lights off the whole tank reads olive (H 20-50, S often > 150), so green starts
-# at H 52; a band pixel must also differ from the empty tank there by BAND_VS_TANK (max over BGR)
-GREEN_HSV = [((52, 90, 40), (90, 255, 255))]
+GAP_TOL = 0.2       # inner edges must measure within this fraction of BAND_GAP_MM
+MIN_PINK_PX = 2000  # the pink band shows as about 50 x 120 px
+MIN_GREEN_PX = 150  # tape splits the green into pieces; each piece at least this
+MIN_GREEN_TOTAL = 400
+# OpenCV HSV (H 0-179), from 2026-12-19 run01 (middle lights off): pink reads (2, 253, 130), green
+# (62, 205, 60), down to V 30 on the hull's shaded side. The whole tank reads olive (H 20-50, S
+# often > 150), so green starts at H 52, and a band pixel must also differ from the empty tank there
+# (max over BGR). The green is as dark as the tank, so its limit is low: at 30 (and V 40) the
+# shaded side was lost and the inner edge read several px short
+GREEN_HSV = [((52, 90, 25), (74, 255, 255))]   # stray bluish blobs read H 81-85
 PINK_HSV = [((0, 90, 60), (15, 255, 255)), ((145, 70, 60), (179, 255, 255))]
-BAND_VS_TANK = 30
+PINK_VS_TANK, GREEN_VS_TANK = 30, 10
 BAND_SCALE_LIMIT = 0.15   # a run-median band scale factor further than this from 1 isn't applied
 
 
@@ -137,11 +153,48 @@ def to_mm(pts_px, K, dist, H):
     return h[:, :2] / h[:, 2:]
 
 
+_bg_cache = {}
+
+
+def bg_version(name, bg, make):
+    """make(bg), computed once per background image instead of on every frame."""
+    if name not in _bg_cache or _bg_cache[name][0] is not bg:
+        _bg_cache[name] = (bg, make(bg))
+    return _bg_cache[name][1]
+
+
 def fish_mask(frame, bg):
     gray = lambda f: cv2.cvtColor(f, cv2.COLOR_BGR2GRAY)
-    g = cv2.GaussianBlur(gray(frame), (5, 5), 0).astype(np.int16)
-    m = ((g < DARK) & (gray(bg).astype(np.int16) - g >= DARKER_BY)).astype(np.uint8)
+    g = cv2.GaussianBlur(gray(frame), (5, 5), 0)
+    darker = cv2.subtract(bg_version("gray", bg, gray), g)       # 0 where not darker
+    m = cv2.inRange(g, 0, DARK - 1) & cv2.inRange(darker, DARKER_BY, 255) & 1
     return cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+
+
+def cut_row(frame, block=60, ratio=0.25):
+    """First row of a frame the camera cut off, or None. A cut-off frame (a USB transfer glitch:
+    2026-12-19 run01 had 39 of 935) repeats its last good row down to the bottom, so there the
+    image barely changes downward but still changes sideways. Checked in blocks from the bottom:
+    vertical / horizontal gradient is under 0.2 when cut off and above 0.3 otherwise, even with
+    the tank's many vertical edges."""
+    g = cv2.cvtColor(frame[::2, ::2], cv2.COLOR_BGR2GRAY).astype(np.int16)
+    v = np.abs(np.diff(g, axis=0))[:, :-1]
+    h = np.abs(np.diff(g, axis=1))[:-1]
+    b = block // 2
+    row = None
+    for top in range(v.shape[0] - b, -1, -b):
+        if v[top:top + b].mean() >= ratio * max(h[top:top + b].mean(), 1e-3):
+            break
+        row = 2 * top
+    return row
+
+
+def near_cut(m, cut, margin=6):
+    """Whether the measured body reaches the cut-off part of the frame (then it may be clipped)."""
+    keys = ["green_contour", "pink_contour"] if m["method"] == "bands" else ["contour"]
+    ys = [c[:, 0, 1].max() for k in keys for c in m[k]]
+    ys += [m["nose"][1], m["rear"][1]]
+    return max(ys) >= cut - margin
 
 
 def touches_edge(xs, ys, shape):
@@ -232,111 +285,167 @@ def measure_dark(mask, prev_dir):
 
 # ---------------------------------------------------------------- bands
 
-def color_mask(hsv, changed, ranges):
+def color_mask(hsv, diff, ranges, vs_tank):
     m = np.zeros(hsv.shape[:2], np.uint8)
     for lo, hi in ranges:
         m |= cv2.inRange(hsv, np.array(lo, np.uint8), np.array(hi, np.uint8))
-    m &= changed
-    m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+    m &= cv2.inRange(diff, vs_tank, 255)
+    m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
     return cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
 
 
 def band_inputs(frame, bg):
-    """Blurred HSV of the frame, and 255 where its color differs from the empty tank."""
+    """Blurred HSV of the frame, and how far each pixel is from the empty tank (max over BGR)."""
     blur = cv2.GaussianBlur(frame, (5, 5), 0)
-    diff = cv2.absdiff(blur, cv2.GaussianBlur(bg, (5, 5), 0)).max(axis=2)
-    return cv2.cvtColor(blur, cv2.COLOR_BGR2HSV), np.where(diff >= BAND_VS_TANK, 255, 0).astype(np.uint8)
+    bg_blur = bg_version("blur", bg, lambda b: cv2.GaussianBlur(b, (5, 5), 0))
+    b, g, r = cv2.split(cv2.absdiff(blur, bg_blur))
+    return cv2.cvtColor(blur, cv2.COLOR_BGR2HSV), cv2.max(cv2.max(b, g), r)
 
 
-def band_blobs(hsv, changed, ranges, keep=5):
-    """The `keep` largest blobs of one band color at least MIN_BAND_PX: [(mask, centroid, area)]."""
-    n, labels, stats, cents = cv2.connectedComponentsWithStats(color_mask(hsv, changed, ranges), 8)
-    order = sorted(range(1, n), key=lambda k: -stats[k, cv2.CC_STAT_AREA])[:keep]
-    return [((labels == k).astype(np.uint8), cents[k], int(stats[k, cv2.CC_STAT_AREA]))
-            for k in order if stats[k, cv2.CC_STAT_AREA] >= MIN_BAND_PX]
+def blobs_of(mask, min_px):
+    """Blobs of at least min_px, largest first: [(mask, centroid, area)]."""
+    n, labels, stats, cents = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    order = sorted(range(1, n), key=lambda k: -stats[k, cv2.CC_STAT_AREA])
+    out = []
+    for k in order:
+        x, y, w, h, area = (int(v) for v in stats[k])
+        if area < min_px:
+            break
+        one = np.zeros(mask.shape, np.uint8)
+        one[y:y + h, x:x + w] = labels[y:y + h, x:x + w] == k
+        out.append((one, cents[k], area))
+    return out
+
+
+def pixels(mask):
+    """(xs, ys) of a mask's nonzero pixels, row by row."""
+    pts = cv2.findNonZero(mask).reshape(-1, 2)
+    return pts[:, 0], pts[:, 1]
+
+
+def edge_along(pts, u, perp, inner_is_max):
+    """Where a band's edge sits along u: per 3 px slice across the body, the band's furthest pixel
+    toward (inner_is_max) or away from u, then the median over slices. Robust to tape gaps and to
+    the edge looking curved from above."""
+    a, w = pts @ u, np.floor(pts @ perp / 3).astype(int)
+    order = np.lexsort((a, w))
+    a, w = a[order], w[order]
+    starts = np.r_[0, np.flatnonzero(np.diff(w)) + 1]
+    ends = np.r_[starts[1:], len(w)]
+    picks = [a[e - 1] if inner_is_max else a[s] for s, e in zip(starts, ends) if e - s >= 2]
+    return float(np.median(picks)) if picks else None
 
 
 def find_bands(frame, bg, K, dist, H):
-    """Green and pink blobs whose centroids are BAND_CENTERS_MM apart (within BAND_TOL):
-    (green, pink, candidates) or (None, None, candidates)."""
-    hsv, changed = band_inputs(frame, bg)
-    greens, pinks = band_blobs(hsv, changed, GREEN_HSV), band_blobs(hsv, changed, PINK_HSV)
-    best, best_err = (None, None), BAND_TOL
-    for g in greens:
-        for p in pinks:
-            gm, pm = to_mm([g[1], p[1]], K, dist, H)
-            err = abs(np.linalg.norm(pm - gm) / BAND_CENTERS_MM - 1)
-            if err < best_err:
-                best, best_err = (g, p), err
-    return best[0], best[1], (greens, pinks)
+    """Pink band first (clean and wide): its short direction is the body axis. Then the green
+    pieces lying on that axis, a band gap behind it. Returns a dict (px units) or None, plus the
+    candidates for --band-check."""
+    hsv, diff = band_inputs(frame, bg)
+    pinks = blobs_of(color_mask(hsv, diff, PINK_HSV, PINK_VS_TANK), MIN_PINK_PX)[:3]
+    greens = blobs_of(color_mask(hsv, diff, GREEN_HSV, GREEN_VS_TANK), MIN_GREEN_PX)
+    cands = {"pinks": pinks, "greens": greens, "used": []}
+    for pmask, pc, _ in pinks:
+        xs, ys = pixels(pmask)
+        pp = np.c_[xs, ys].astype(np.float64) - pc
+        u = np.linalg.svd(pp, full_matrices=False)[2][1]          # band's short direction
+        a, b = to_mm([pc, pc + 100 * u], K, dist, H)
+        mm_px = np.linalg.norm(b - a) / 100                       # local scale
+        half_w = (np.percentile(pp @ np.array([-u[1], u[0]]), 98)
+                  - np.percentile(pp @ np.array([-u[1], u[0]]), 2)) / 2
+        # Green pieces near the axis line, roughly one band gap behind the pink band (either side,
+        # until we know which way the nose points)
+        best = None
+        for sgn in (+1, -1):
+            uu = sgn * u
+            perp = np.array([-uu[1], uu[0]])
+            near = [g for g in greens
+                    if abs((g[1] - pc) @ perp) <= half_w
+                    and (1 - GAP_TOL) * BAND_GAP_MM <= -(g[1] - pc) @ uu * mm_px
+                    <= (1 + GAP_TOL) * (BAND_GAP_MM + GREEN_W_MM + PINK_W_MM / 2)]
+            area = sum(g[2] for g in near)
+            if area >= MIN_GREEN_TOTAL and (best is None or area > best[2]):
+                best = (uu, near, area)
+        if best is None:
+            continue
+        u, near, _ = best
+        perp = np.array([-u[1], u[0]])
+        gmask = np.zeros_like(pmask)
+        for g in near:
+            gmask |= g[0]
+        xs, ys = pixels(gmask)
+        gp = np.c_[xs, ys].astype(np.float64) - pc
+        g_in = edge_along(gp, u, perp, True)
+        p_in, p_out = edge_along(pp, u, perp, False), edge_along(pp, u, perp, True)
+        if g_in is None or p_in is None:
+            continue
+        g_in_px, p_in_px = pc + g_in * u, pc + p_in * u
+        gi, pi = to_mm([g_in_px, p_in_px], K, dist, H)
+        gap = float(np.linalg.norm(pi - gi))
+        cands["used"].append((pc, gap))
+        if abs(gap / BAND_GAP_MM - 1) > GAP_TOL:
+            continue
+        gxs, gys = pixels(gmask)
+        pxs, pys = pixels(pmask)
+        return {"u": u, "half_w": half_w, "green_in": g_in_px, "pink_in": p_in_px,
+                "pink_out": pc + p_out * u, "rear": g_in_px - GREEN_W_MM / mm_px * u,
+                "gap_mm": gap, "green": gmask, "pink": pmask,
+                "edge": touches_edge(gxs, gys, pmask.shape) or touches_edge(pxs, pys, pmask.shape)
+                }, cands
+    return None, cands
 
 
 def measure_bands(frame, bg, mask, K, dist, H):
     """Body from the painted bands, fin from the dark mask. None if the bands aren't both seen."""
-    green, pink, _ = find_bands(frame, bg, K, dist, H)
-    if green is None:
+    bd, _ = find_bands(frame, bg, K, dist, H)
+    if bd is None:
         return None
-    u = pink[1] - green[1]
-    u /= np.linalg.norm(u)                       # tail -> nose
+    u, rear, nose = bd["u"], bd["rear"], bd["pink_out"]
     perp = np.array([-u[1], u[0]])
-
-    def extent(band):
-        ys, xs = np.nonzero(band[0])
-        pts = np.c_[xs, ys].astype(np.float64) - band[1]
-        a = np.percentile(pts @ u, [2, 98])
-        w = np.percentile(pts @ perp, [2, 98])
-        return a, w, touches_edge(xs, ys, mask.shape)
-
-    (g_lo, g_hi), g_w, g_edge = extent(green)
-    (p_lo, p_hi), p_w, p_edge = extent(pink)
-    g_out, g_in = green[1] + g_lo * u, green[1] + g_hi * u
-    p_in, p_out = pink[1] + p_lo * u, pink[1] + p_hi * u
-    half_w = max(g_w[1] - g_w[0], p_w[1] - p_w[0]) / 2
-
     # Body region (bands, the black hull between them and the nose cap past the pink band) is
     # kept out of the fin search
-    length = np.linalg.norm(p_out - g_out)
-    mid_perp = (green[1] @ perp + pink[1] @ perp) / 2
-    corners = [g_out - 0.02 * length * u, p_out + 0.3 * length * u]
-    poly = np.array([q + (mid_perp - q @ perp + s * 1.2 * half_w) * perp
+    length = np.linalg.norm(nose - rear)
+    corners = [rear - 0.02 * length * u, nose + 0.3 * length * u]
+    poly = np.array([q + s * 1.2 * bd["half_w"] * perp
                      for q in corners for s in (-1, 1)])[[0, 1, 3, 2]]
     body = np.zeros(mask.shape, np.uint8)
     cv2.fillConvexPoly(body, np.round(poly).astype(np.int32), 1)
-    body |= green[0] | pink[0]
+    body |= bd["green"] | bd["pink"]
     blobs = fin_blobs(mask, body)
-    out = {"method": "bands", "c": (g_in + p_in) / 2, "nose_dir": u, "rear": g_out, "nose": p_out,
-           "edge": g_edge or p_edge, "fin": None, "contour": contour(body),
-           "green_in": g_in, "pink_in": p_in, "half_w": half_w,
-           "green_contour": contour(green[0]), "pink_contour": contour(pink[0])}
-    return add_fin(out, blobs, pick_fin(blobs, g_out, -u, length))
+    out = {"method": "bands", "c": (bd["green_in"] + bd["pink_in"]) / 2, "nose_dir": u,
+           "rear": rear, "nose": nose, "edge": bd["edge"], "fin": None, "contour": contour(body),
+           "green_in": bd["green_in"], "pink_in": bd["pink_in"], "half_w": bd["half_w"],
+           "green_contour": contour(bd["green"]), "pink_contour": contour(bd["pink"])}
+    return add_fin(out, blobs, pick_fin(blobs, rear, -u, length))
 
 
 def band_check(frame, bg, K, dist, H, path):
     """Save frame with the band color masks tinted and every candidate blob labeled."""
-    hsv, changed = band_inputs(frame, bg)
-    green, pink, (greens, pinks) = find_bands(frame, bg, K, dist, H)
+    hsv, diff = band_inputs(frame, bg)
+    bd, cands = find_bands(frame, bg, K, dist, H)
     view = frame.copy()
-    for ranges, tint in ((GREEN_HSV, (0, 255, 0)), (PINK_HSV, (255, 0, 255))):
-        m = color_mask(hsv, changed, ranges).astype(bool)
+    for ranges, vs_tank, tint in ((GREEN_HSV, GREEN_VS_TANK, (0, 255, 0)),
+                                  (PINK_HSV, PINK_VS_TANK, (255, 0, 255))):
+        m = color_mask(hsv, diff, ranges, vs_tank).astype(bool)
         view[m] = (0.4 * view[m] + 0.6 * np.array(tint)).astype(np.uint8)
-    print(f"{len(greens)} green and {len(pinks)} pink blobs of at least {MIN_BAND_PX} px:")
-    for name, blobs, chosen in (("green", greens, green), ("pink", pinks, pink)):
+    print(f"{len(cands['pinks'])} pink blobs of at least {MIN_PINK_PX} px, "
+          f"{len(cands['greens'])} green of at least {MIN_GREEN_PX} px:")
+    for name, blobs in (("pink", cands["pinks"]), ("green", cands["greens"])):
         for b in blobs:
             h, s, v = (int(np.median(hsv[..., i][b[0].astype(bool)])) for i in range(3))
-            mark = "  <- chosen" if chosen is not None and b[1] is chosen[1] else ""
+            used = bd is not None and bool((bd[name] & b[0]).any())
             print(f"  {name:5s} at ({b[1][0]:6.0f}, {b[1][1]:6.0f}) px, {b[2]:6d} px, "
-                  f"median HSV ({h}, {s}, {v}){mark}")
+                  f"median HSV ({h}, {s}, {v}){'  <- used' if used else ''}")
             cv2.putText(view, f"{name} {b[2]}", tuple(int(x) for x in b[1]),
                         cv2.FONT_HERSHEY_SIMPLEX, 1.2, (255, 255, 255), 3)
-    if green is None:
-        print(f"No green/pink pair {BAND_CENTERS_MM:.0f} mm (+-{BAND_TOL:.0%}) apart")
+    for pc, gap in cands["used"]:
+        print(f"  pink at ({pc[0]:.0f}, {pc[1]:.0f}) with green behind it: inner edges "
+              f"{gap:.1f} mm apart (expected {BAND_GAP_MM} +-{GAP_TOL:.0%})")
+    if bd is None:
+        print("No band pair found")
     else:
-        gm, pm = to_mm([green[1], pink[1]], K, dist, H)
-        print(f"Chosen pair: centroids {np.linalg.norm(pm - gm):.1f} mm apart "
-              f"(expected {BAND_CENTERS_MM:.1f})")
         m = measure_bands(frame, bg, np.zeros(frame.shape[:2], np.uint8), K, dist, H)
-        gi, pi = to_mm([m["green_in"], m["pink_in"]], K, dist, H)
-        print(f"Inner edges {np.linalg.norm(pi - gi):.1f} mm apart (expected {BAND_GAP_MM})")
+        draw(view, m, {"found": False}, "band check", 0)
+        print(f"Band pair found: inner edges {bd['gap_mm']:.1f} mm apart")
     cv2.imwrite(str(path), view)
     print(f"Wrote {path}")
 
@@ -384,7 +493,8 @@ def summarize(rows, period_s):
     s = {"frames": len(rows), "duration_s": round(float(t[-1] - t[0]), 2) if len(t) > 1 else 0,
          "body_found_percent": round(100 * found.mean(), 1),
          "bands_found_percent": round(100 * bands.mean(), 1),
-         "fin_found_percent": round(100 * fin.mean(), 1)}
+         "fin_found_percent": round(100 * fin.mean(), 1),
+         "cut_off_frames": sum(r["cut_row"] != "" for r in rows)}
     # Bands and dark hull put the body center in slightly different places, so when most frames
     # have bands, position and length come from those frames only
     use = bands if bands.mean() >= 0.5 else found
@@ -487,6 +597,29 @@ def draw(view, m, row, run_name, t):
     cv2.putText(view, label, (30, 60), cv2.FONT_HERSHEY_SIMPLEX, 1.6, (0, 255, 255), 4)
 
 
+# The lab laptop powers itself off under heavy CPU load (3 times on 2026-12-19, with the fans
+# reading 0 RPM), so tracking stays on one core and pauses to cool down
+HOT_C, COOL_C = 72, 60
+
+
+def cpu_temp_file():
+    for d in Path("/sys/class/hwmon").glob("hwmon*"):
+        if (d / "name").read_text().strip() in ("k10temp", "coretemp"):
+            return d / "temp1_input"
+    return None
+
+
+def cool_down(temp_file):
+    """If the CPU is at HOT_C or more, wait until it's back at COOL_C (at most a minute)."""
+    read = lambda: int(temp_file.read_text()) / 1000
+    if temp_file is None or read() < HOT_C:
+        return
+    for _ in range(200):
+        time.sleep(0.3)
+        if read() <= COOL_C:
+            return
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -505,6 +638,9 @@ def main():
                              "from the start frame) with the band colors marked, and print the "
                              "blobs found; for tuning GREEN_HSV / PINK_HSV")
     args = parser.parse_args()
+    temp_file = cpu_temp_file()
+    os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "threads;1")
+    os.sched_setaffinity(0, {min(os.sched_getaffinity(0))})
 
     root, run, meta, start, times, bg, H, scale = load_run(args)
     if args.video == "raw.mp4":
@@ -540,16 +676,25 @@ def main():
     prev_dir = None
     i = start
     while True:
+        cool_down(temp_file)
         ok, frame = cap.read()
         if not ok:
             break
         t = float(times[i] - times[start])
+        cut = cut_row(frame)
+        if cut is not None:
+            frame[cut:] = bg[cut:]               # nothing below the cut is real
         mask = fish_mask(frame, bg)
         m = None if args.no_bands else measure_bands(frame, bg, mask, K, dist, H)
         if m is None:
             m = measure_dark(mask, prev_dir)
+        if m is not None and cut is not None:
+            if near_cut(m, cut):
+                m = None
+            elif m["fin"] is not None and max(c[:, 0, 1].max() for c in m["fin_contour"]) >= cut - 6:
+                m["fin"] = None
         row = {"frame": i, "t_s": round(t, 4), "found": m is not None, "method": "",
-               "edge": False, "fin_found": False}
+               "edge": False, "cut_row": "" if cut is None else cut, "fin_found": False}
         if m is not None:
             prev_dir = m["nose_dir"]
             c_mm, nose_mm, rear_mm = to_mm([m["c"], m["nose"], m["rear"]], K, dist, H)
@@ -573,6 +718,10 @@ def main():
 
         if writer is not None:
             view = frame.copy()
+            if cut is not None:     # camera glitch: below this line is the empty tank, not video
+                cv2.line(view, (0, cut), (w, cut), (0, 0, 255), 4)
+                cv2.putText(view, "frame cut off below (camera glitch)", (30, cut - 15),
+                            cv2.FONT_HERSHEY_SIMPLEX, 1.4, (0, 0, 255), 3)
             draw(view, m, row, run.name, t)
             writer.write(cv2.resize(view, (w // 2, h // 2), interpolation=cv2.INTER_AREA))
         i += 1
@@ -591,7 +740,8 @@ def main():
     s.update(bs)
     cols = ["frame", "t_s", "found", "method", "edge", "x_mm", "y_mm", "heading_deg",
             "length_mm", "nose_x_mm", "nose_y_mm", "rear_x_mm", "rear_y_mm", "band_gap_mm",
-            "speed_mm_s", "fwd_speed_mm_s", "fin_found", "fin_x_mm", "fin_y_mm", "tail_deg"]
+            "speed_mm_s", "fwd_speed_mm_s", "fin_found", "fin_x_mm", "fin_y_mm", "tail_deg",
+            "cut_row"]
     with open(run / "track.csv", "w") as f:
         f.write(",".join(cols) + "\n")
         for r in rows:
