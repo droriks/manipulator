@@ -5,6 +5,17 @@ import math
 import time
 
 
+def uneven_sin(phase, fast_fraction):
+    """sin(phase), but with the rising stroke (-1 to +1) taking fast_fraction of the period and
+    the falling stroke the rest. 0.5 is a plain sine."""
+    s = (phase / (2 * math.pi) + 0.25) % 1.0   # 0 at the bottom of the stroke
+    if s < fast_fraction:
+        stroke = s / fast_fraction
+    else:
+        stroke = 1 + (s - fast_fraction) / (1 - fast_fraction)
+    return -math.cos(math.pi * stroke)
+
+
 class SineWaveMotion(Node):
     def __init__(self):
         super().__init__('sine_wave_node')
@@ -23,6 +34,7 @@ class SineWaveMotion(Node):
         self.declare_parameter('roll_amplitude', 0.0)
         self.declare_parameter('roll_offset', 0.0)
         self.declare_parameter('period', 2.0)
+        self.declare_parameter('fast_fraction', 0.5)   # share of the period spent on the rising stroke
         self.declare_parameter('publish_rate', .009)
 
         #read parameter values into local variables
@@ -39,6 +51,9 @@ class SineWaveMotion(Node):
         self.roll_amplitude = self.get_parameter('roll_amplitude').value
         self.roll_offset = self.get_parameter('roll_offset').value
         self.period = self.get_parameter('period').value
+        self.fast_fraction = self.get_parameter('fast_fraction').value
+        if not 0.2 <= self.fast_fraction <= 0.8:
+            raise ValueError(f'fast_fraction must be 0.2 to 0.8, got {self.fast_fraction}')
         self.publish_rate = self.get_parameter('publish_rate').value
 
         #subscriber for starting
@@ -61,7 +76,7 @@ class SineWaveMotion(Node):
         self.timer = self.create_timer(self.publish_rate, self.timer_callback)
 
         self.get_logger().info(
-            f'Sine wave node start: period={self.period}s, '
+            f'Sine wave node start: period={self.period}s, fast_fraction={self.fast_fraction}, '
             f'height = {self.height_center} +- {self.height_amplitude}, '
             f'psi = {self.psi_center} +- {self.psi_amplitude}, '
             f'theta = {self.theta_center} +- {self.theta_amplitude}'
@@ -80,10 +95,10 @@ class SineWaveMotion(Node):
         elapsed_time = time.time() - self.start_time
         phase = 2 * math.pi * elapsed_time / self.period
 
-        height = self.height_center + self.height_amplitude * math.sin(phase + self.height_offset)
-        psi = self.psi_center + self.psi_amplitude * math.sin(phase + self.psi_offset)
-        theta = self.theta_center + self.theta_amplitude * math.sin(phase + self.theta_offset)
-        roll = self.roll_center + self.roll_amplitude * math.sin(phase + self.roll_offset)
+        height = self.height_center + self.height_amplitude * uneven_sin(phase + self.height_offset, self.fast_fraction)
+        psi = self.psi_center + self.psi_amplitude * uneven_sin(phase + self.psi_offset, self.fast_fraction)
+        theta = self.theta_center + self.theta_amplitude * uneven_sin(phase + self.theta_offset, self.fast_fraction)
+        roll = self.roll_center + self.roll_amplitude * uneven_sin(phase + self.roll_offset, self.fast_fraction)
 
         msg = Pose()
         msg.height = height

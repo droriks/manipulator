@@ -17,6 +17,7 @@ def generate_launch_description():
     roll_amplitude_arg = DeclareLaunchArgument('roll_amplitude', default_value='0.0')
     roll_offset_arg = DeclareLaunchArgument('roll_offset', default_value='0.0')
     period_arg = DeclareLaunchArgument('period', default_value='2.0')
+    fast_fraction_arg = DeclareLaunchArgument('fast_fraction', default_value='0.5')
     publish_rate_arg = DeclareLaunchArgument('publish_rate', default_value='.009')
     
     homing_node = Node(
@@ -56,6 +57,7 @@ def generate_launch_description():
             'roll_amplitude' : LaunchConfiguration('roll_amplitude'),
             'roll_offset' : LaunchConfiguration('roll_offset'),
             'period' : LaunchConfiguration('period'),
+            'fast_fraction' : LaunchConfiguration('fast_fraction'),
             'publish_rate' : LaunchConfiguration('publish_rate')
             
         }]
@@ -75,6 +77,7 @@ def generate_launch_description():
         roll_amplitude_arg,
         roll_offset_arg,
         period_arg,
+        fast_fraction_arg,
         publish_rate_arg,
         homing_node,
         servo_node,

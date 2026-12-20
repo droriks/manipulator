@@ -78,6 +78,9 @@ once it is under, so any safety behaviour (e.g. leak handling) must run on the P
 - **`manipulator_trajectory/sine_wave_node.py`**: after homing, each of height/psi/theta/roll is
   `center + amplitude*sin(2*pi*t/period + offset)`. Params `<axis>_center`, `_amplitude`,
   `_offset` (phase in radians, despite the "time offset" comment), `period`, `publish_rate`.
+  `fast_fraction` (0.5 = plain sine, allowed 0.2-0.8) is the share of the period spent on the rising
+  (-amplitude to +amplitude) stroke of every axis, for an uneven beat that turns the fish.
+  Added 2026-12-20; checked offline only, not yet run on the robot.
 - **`manipulator_trajectory/joystick_node.py`**: 400x400 pygame window. Mouse x = psi, y = theta
   (+-20 deg); up/down arrows change height (90-125 mm, 10 mm/s). Needs a display.
 - **`manipulator_trajectory/playback_node.py`**: loops a CSV of alphas at a fixed 10 ms/row
