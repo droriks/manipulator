@@ -6,10 +6,10 @@ n_cycles = 2;
 N_servo  = 60 * n_cycles;
 t_servo  = linspace(0, 2*pi * n_cycles, N_servo);
 
-psi_amp   = 20;  % degrees
+psi_amp   = 0;  % degrees
 theta_amp = 0;   % degrees
-H = 70;
-H_amp         = 20;
+H = 110;
+H_amp         = 0;
 
 alpha_servo = zeros(N_servo, 3);
 

@@ -1,7 +1,7 @@
 syms alpha1 beta1 alpha2 beta2 alpha3 beta3
 %% --- Set Parameters ---
 h = 110; %height
-psi = 10; %z
+psi = 0; %z
 theta = 0; %x
 
 %change to radians
