@@ -1,7 +1,7 @@
-*.SLDPRT
-*.SLDASM
-*.STL
-*.stl
-*.3mf
 *.mp4
-*.SLDPRT
+
+# SolidWorks temporary lock files
+~$*
+
+# Copyrighted book, cited in the README instead
+Parallel Kinematics.pdf
